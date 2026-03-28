@@ -2,57 +2,126 @@ require("dotenv").config();
 
 const express = require("express");
 const mongoose = require("mongoose");
+const bodyParser = require("body-parser");
+const axios = require("axios");
 const cors = require("cors");
 
 const app = express();
-
-// ✅ MIDDLEWARE
+app.use(bodyParser.urlencoded({ extended: false }));
+app.use(bodyParser.json());
 app.use(cors());
-app.use(express.json());
 
-// ✅ ROUTES IMPORT
-const leadRoutes = require("./routes/leadRoutes");
+// ================================
+// 🧠 MONGODB MODEL
+// ================================
+const leadSchema = new mongoose.Schema({
+  phone: String,
+  message: String,
+  timestamp: { type: Date, default: Date.now },
+});
 
-// ✅ CONNECT ROUTES
-app.use("/api/leads", leadRoutes);
+const Lead = mongoose.model("Lead", leadSchema);
 
-// ✅ MONGODB CONNECTION
+// ================================
+// 🔗 MONGODB CONNECTION
+// ================================
 mongoose
   .connect(process.env.MONGO_URI || "mongodb://127.0.0.1:27017/jarvis")
   .then(() => console.log("✅ MongoDB Connected"))
-  .catch((err) => console.log("❌ Mongo Error:", err));
+  .catch((err) => console.log("❌ MongoDB Error:", err));
 
-// ✅ ROOT TEST
-app.get("/", (req, res) => {
-  res.send("Jarvis Backend Running 🚀");
+// ================================
+// 🤖 GPT RESPONSE FUNCTION
+// ================================
+async function getAIResponse(userMessage) {
+  try {
+    const response = await axios.post(
+      "https://api.openai.com/v1/chat/completions",
+      {
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a smart sales assistant for a digital marketing agency. Convert users into leads. Be friendly, persuasive, and helpful.",
+          },
+          {
+            role: "user",
+            content: userMessage,
+          },
+        ],
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+        },
+      }
+    );
+
+    return response.data.choices[0].message.content;
+  } catch (error) {
+    console.error("GPT Error:", error.response?.data || error.message);
+    return "Thanks! Our team will contact you shortly.";
+  }
+}
+
+// ================================
+// 📩 TWILIO WHATSAPP WEBHOOK
+// ================================
+app.post("/webhook", async (req, res) => {
+  const incomingMsg = req.body.Body;
+  const userNumber = req.body.From;
+
+  console.log("📩 Message:", incomingMsg);
+
+  // 💾 SAVE LEAD
+  await Lead.create({
+    phone: userNumber,
+    message: incomingMsg,
+  });
+
+  // 🤖 AI REPLY
+  const aiReply = await getAIResponse(incomingMsg);
+
+  const twiml = `
+    <Response>
+      <Message>${aiReply}</Message>
+    </Response>
+  `;
+
+  res.set("Content-Type", "text/xml");
+  res.send(twiml);
 });
 
-// ✅ WHATSAPP WEBHOOK (BASIC)
-app.post("/api/webhook", async (req, res) => {
+// ================================
+// 🌍 PUBLIC TEST ROUTE
+// ================================
+app.get("/test-leads", async (req, res) => {
   try {
-    console.log("📩 Incoming webhook:", JSON.stringify(req.body));
-
-    const phone =
-      req.body.entry?.[0]?.changes?.[0]?.value?.messages?.[0]?.from;
-
-    const message =
-      req.body.entry?.[0]?.changes?.[0]?.value?.messages?.[0]?.text?.body;
-
-    if (phone && message) {
-      const { createOrUpdateLead } = require("./services/leadService");
-      await createOrUpdateLead(phone, message);
-    }
-
-    res.sendStatus(200);
-  } catch (error) {
-    console.error("Webhook Error:", error);
-    res.sendStatus(500);
+    const leads = await Lead.find().limit(20);
+    res.json(leads);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
-// ✅ START SERVER
-const PORT = process.env.PORT || 5000;
+// ================================
+// 🔐 PROTECTED ROUTE (SIMULATION)
+// ================================
+app.get("/api/leads", (req, res) => {
+  return res.status(401).json({ msg: "No token" });
+});
+
+// ================================
+// 🏠 ROOT ROUTE
+// ================================
+app.get("/", (req, res) => {
+  res.send("🚀 Jarvis AI Backend Running");
+});
+
+// ================================
+const PORT = process.env.PORT || 10000;
 
 app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
+  console.log(`🚀 Server running on port ${PORT}`);
 });
