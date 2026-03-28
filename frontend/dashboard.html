@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Dashboard</title>
+</head>
+<body>
+
+<h2>📊 Dashboard</h2>
+
+<div>Total Revenue: ₹<span id="revenue">0</span></div>
+<div>Today Revenue: ₹<span id="todayRevenue">0</span></div>
+<div>Monthly Revenue: ₹<span id="monthlyRevenue">0</span></div>
+
+<br>
+
+<button onclick="payNow()">Upgrade to Pro ₹499</button>
+
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+<script>
+async function payNow() {
+  try {
+    const token = localStorage.getItem("token");
+
+    if (!token) {
+      alert("Login first ❌");
+      return;
+    }
+
+    const res = await fetch("http://localhost:5000/api/payment/create-order", {
+      method: "POST",
+      headers: {
+        "Authorization": token
+      }
+    });
+
+    const order = await res.json();
+
+    const options = {
+      key: "rzp_test_YOURKEY", // 🔥 PUT REAL KEY
+      amount: order.amount,
+      currency: "INR",
+      order_id: order.id,
+
+      handler: async function (response) {
+        const verify = await fetch("http://localhost:5000/api/payment/verify", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": token
+          },
+          body: JSON.stringify(response)
+        });
+
+        const data = await verify.json();
+
+        if (data.success) {
+          alert("Payment Success ✅");
+          location.reload();
+        } else {
+          alert("Verification failed ❌");
+        }
+      }
+    };
+
+    new Razorpay(options).open();
+
+  } catch (err) {
+    console.error(err);
+    alert("Error ❌");
+  }
+}
+
+// LOAD DASHBOARD
+async function loadDashboard() {
+  const token = localStorage.getItem("token");
+
+  const res = await fetch("http://localhost:5000/api/dashboard", {
+    headers: { "Authorization": token }
+  });
+
+  const data = await res.json();
+
+  document.getElementById("revenue").innerText = data.totalRevenue;
+  document.getElementById("todayRevenue").innerText = data.todayRevenue;
+  document.getElementById("monthlyRevenue").innerText = data.monthlyRevenue;
+}
+
+loadDashboard();
+</script>
+
+</body>
+</html>
